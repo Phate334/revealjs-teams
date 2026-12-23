@@ -1,0 +1,80 @@
+<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reveal.js Teams</title>
+<style>
+body{font:16px/1.6 system-ui;background:#f5f6fa;color:#192337;margin:3vw auto;width:92%;max-width:1150px}
+header,form,article,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+header,article{justify-content:space-between}article{padding:18px 0;border-bottom:1px solid #dce1ed}
+input,button,textarea{font:inherit;border-radius:8px;padding:9px 14px;border:1px solid #ccd3df}
+button{color:white;background:#334bd4;cursor:pointer}a{color:#2940be}textarea,iframe{width:100%;box-sizing:border-box}
+iframe{aspect-ratio:16/9;border:0;background:#111}output{color:#a03922}
+main{display:grid;grid-template-columns:2fr 1fr;gap:20px}
+@media(max-width:760px){main{display:block}}
+</style>
+<header><h2><a href="/">Reveal.js Teams</a></h2><label>顯示名稱 <input id="who" maxlength="60" required></label></header>
+<output id="statusText"></output><div id="panel"></div>
+<script type="module">
+const el=id=>document.getElementById(id), panel=el('panel'), who=el('who'), status=el('statusText')
+who.value=localStorage.teamsName||''
+const slug=location.pathname.split('/')[2], api='/api/projects'
+async function request(url,method='GET',data){
+  const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+  const result=await r.json()
+  if(!r.ok) throw Error(typeof result.detail==='string'?result.detail:'請檢查輸入格式')
+  return result
+}
+function identify(){
+  if(!who.value.trim()) {who.focus();throw Error('請先填寫顯示名稱')}
+  localStorage.teamsName=who.value.trim()
+  return localStorage.teamsName
+}
+window.onunhandledrejection=e=>status.textContent=e.reason.message
+function links(s){
+  return '<nav><a target="_blank" href="/p/'+s+'/">播放 ↗</a><a href="'+api+'/'+s+'/download">下載 ZIP</a></nav>'
+}
+async function show(){
+  identify()
+  status.textContent=''
+  if(!slug){
+    panel.innerHTML='<form><input required placeholder="簡報標題" name="title"><input name="slug" placeholder="team-meeting" required pattern="[a-z0-9]+(-[a-z0-9]+)*"><button>建立簡報</button></form>'
+    panel.querySelector('form').onsubmit=async e=>{
+      e.preventDefault()
+      const p=await request(api,'POST',{...Object.fromEntries(new FormData(e.target)),creator:identify()})
+      location.href='/p/'+p.slug+'/edit'
+    }
+    for(const p of await request(api)){
+      const row=document.createElement('article')
+      row.innerHTML='<a></a>'+links(p.slug)
+      row.firstChild.href='/p/'+p.slug+'/edit'
+      row.firstChild.textContent=p.title
+      panel.append(row)
+    }
+    return
+  }
+  const endpoint=api+'/'+slug+'/start'
+  let state=await request(endpoint)
+  panel.innerHTML=links(slug)+'<main><iframe title="播放"></iframe><section>內容頁 · Markdown<textarea rows="9" id="md"></textarea><button id="save">儲存</button><p>muse-glimmer · 以已儲存版本修改</p><textarea rows="3" id="prompt"></textarea><button id="ai">執行指令</button></section></main>'
+  function render(){
+    el('md').value=state.content
+    panel.querySelector('iframe').src='/p/'+slug+'/#/start'
+  }
+  render()
+  async function submit(generate){
+    if(generate && el('md').value!==state.content) throw Error('請先儲存手動修改')
+    const content=el(generate?'prompt':'md').value
+    if(!content.trim()) throw Error('請輸入內容')
+    status.textContent='處理中…'
+    el('save').disabled=el('ai').disabled=el('md').disabled=true
+    try{
+      state=await request(endpoint,'PUT',{revision:state.revision,creator:identify(),content,generate})
+      render()
+      status.textContent='已儲存'
+    }finally{el('save').disabled=el('ai').disabled=el('md').disabled=false}
+  }
+  el('save').onclick=()=>submit(false)
+  el('ai').onclick=()=>submit(true)
+}
+who.onchange=()=>panel.children.length?identify():show()
+if(who.value.trim()) show()
+else {status.textContent='請填寫顯示名稱並按 Enter';who.focus()}
+</script></html>

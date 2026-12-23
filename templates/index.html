@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="zh-Hant">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Reveal.js</title>
+<link rel="stylesheet" href="./vendor/reveal/dist/reveal.css">
+<link rel="stylesheet" href="./vendor/reveal/dist/theme/black.css">
+<div class="reveal"><div class="slides">
+<section id="cover"><h1></h1></section>
+<section id="start" data-markdown="./slides/start.md"></section>
+</div></div>
+<script src="./vendor/reveal/dist/reveal.js"></script>
+<script src="./vendor/reveal/plugin/markdown/markdown.js"></script>
+<script>
+fetch('./title.json').then(r=>r.json()).then(title=>{
+  document.title = document.querySelector('h1').textContent = title;
+  Reveal.initialize({hash:true, plugins:[RevealMarkdown]});
+});
+</script>
+</html>
