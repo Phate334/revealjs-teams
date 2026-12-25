@@ -1,0 +1,12 @@
+.git
+.venv
+.local-data
+.env
+__pycache__/
+.pytest_cache/
+tests/
+*.log
+reveal*.tgz
+Dockerfile
+compose.yaml
+.dockerignore

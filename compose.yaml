@@ -1,0 +1,30 @@
+# Reveal.js Teams — docker compose up --build
+# 設定來源（優先序）：compose 的 environment > .env 檔案（見 .env.example）> 程式預設值。
+# 金鑰請勿提交；.env 已列入 .gitignore。
+services:
+  app:
+    build: .
+    image: revealjs-teams:0.1.0
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:${TEAMS_PORT:-8000}:8000"
+    environment:
+      # 資料（工作區、佇列狀態、Pi session、Reveal vendor）持久化於 named volume
+      TEAMS_DATA: /app/data
+      TEAMS_API_BASE_URL: ${TEAMS_API_BASE_URL:-https://model-test.phate.dev/v1}
+      TEAMS_API_KEY: ${TEAMS_API_KEY:-}
+      TEAMS_MODEL: ${TEAMS_MODEL:-inkling-2-mini}
+      TEAMS_PI_PROVIDER: ${TEAMS_PI_PROVIDER:-litellm}
+      TEAMS_PI_MODEL: ${TEAMS_PI_MODEL:-inkling-2-mini}
+      TEAMS_AGENT_BACKEND: ${TEAMS_AGENT_BACKEND:-auto}
+      TEAMS_AGENT_TIMEOUT: ${TEAMS_AGENT_TIMEOUT:-300}
+      # 僅在 Pi 後端可用時需要（litellm provider 讀取）
+      LITELLM_API_KEY: ${LITELLM_API_KEY:-}
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - teams-data:/app/data
+
+volumes:
+  teams-data:

@@ -1,80 +1,166 @@
-<!doctype html><html lang="zh-Hant"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Reveal.js Teams</title>
-<style>
-body{font:16px/1.6 system-ui;background:#f5f6fa;color:#192337;margin:3vw auto;width:92%;max-width:1150px}
-header,form,article,nav{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-header,article{justify-content:space-between}article{padding:18px 0;border-bottom:1px solid #dce1ed}
-input,button,textarea{font:inherit;border-radius:8px;padding:9px 14px;border:1px solid #ccd3df}
-button{color:white;background:#334bd4;cursor:pointer}a{color:#2940be}textarea,iframe{width:100%;box-sizing:border-box}
-iframe{aspect-ratio:16/9;border:0;background:#111}output{color:#a03922}
-main{display:grid;grid-template-columns:2fr 1fr;gap:20px}
-@media(max-width:760px){main{display:block}}
-</style>
-<header><h2><a href="/">Reveal.js Teams</a></h2><label>顯示名稱 <input id="who" maxlength="60" required></label></header>
-<output id="statusText"></output><div id="panel"></div>
-<script type="module">
-const el=id=>document.getElementById(id), panel=el('panel'), who=el('who'), status=el('statusText')
-who.value=localStorage.teamsName||''
-const slug=location.pathname.split('/')[2], api='/api/projects'
-async function request(url,method='GET',data){
-  const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
-  const result=await r.json()
-  if(!r.ok) throw Error(typeof result.detail==='string'?result.detail:'請檢查輸入格式')
-  return result
-}
-function identify(){
-  if(!who.value.trim()) {who.focus();throw Error('請先填寫顯示名稱')}
-  localStorage.teamsName=who.value.trim()
-  return localStorage.teamsName
-}
-window.onunhandledrejection=e=>status.textContent=e.reason.message
-function links(s){
-  return '<nav><a target="_blank" href="/p/'+s+'/">播放 ↗</a><a href="'+api+'/'+s+'/download">下載 ZIP</a></nav>'
-}
-async function show(){
-  identify()
-  status.textContent=''
-  if(!slug){
-    panel.innerHTML='<form><input required placeholder="簡報標題" name="title"><input name="slug" placeholder="team-meeting" required pattern="[a-z0-9]+(-[a-z0-9]+)*"><button>建立簡報</button></form>'
-    panel.querySelector('form').onsubmit=async e=>{
-      e.preventDefault()
-      const p=await request(api,'POST',{...Object.fromEntries(new FormData(e.target)),creator:identify()})
-      location.href='/p/'+p.slug+'/edit'
-    }
-    for(const p of await request(api)){
-      const row=document.createElement('article')
-      row.innerHTML='<a></a>'+links(p.slug)
-      row.firstChild.href='/p/'+p.slug+'/edit'
-      row.firstChild.textContent=p.title
-      panel.append(row)
-    }
-    return
-  }
-  const endpoint=api+'/'+slug+'/start'
-  let state=await request(endpoint)
-  panel.innerHTML=links(slug)+'<main><iframe title="播放"></iframe><section>內容頁 · Markdown<textarea rows="9" id="md"></textarea><button id="save">儲存</button><p>muse-glimmer · 以已儲存版本修改</p><textarea rows="3" id="prompt"></textarea><button id="ai">執行指令</button></section></main>'
-  function render(){
-    el('md').value=state.content
-    panel.querySelector('iframe').src='/p/'+slug+'/#/start'
-  }
-  render()
-  async function submit(generate){
-    if(generate && el('md').value!==state.content) throw Error('請先儲存手動修改')
-    const content=el(generate?'prompt':'md').value
-    if(!content.trim()) throw Error('請輸入內容')
-    status.textContent='處理中…'
-    el('save').disabled=el('ai').disabled=el('md').disabled=true
-    try{
-      state=await request(endpoint,'PUT',{revision:state.revision,creator:identify(),content,generate})
-      render()
-      status.textContent='已儲存'
-    }finally{el('save').disabled=el('ai').disabled=el('md').disabled=false}
-  }
-  el('save').onclick=()=>submit(false)
-  el('ai').onclick=()=>submit(true)
-}
-who.onchange=()=>panel.children.length?identify():show()
-if(who.value.trim()) show()
-else {status.textContent='請填寫顯示名稱並按 Enter';who.focus()}
-</script></html>
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reveal.js Teams</title>
+    <link rel="stylesheet" href="/assets/teams.css" />
+    <script type="module" src="/assets/teams.js"></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand" title="簡報首頁"
+        ><span class="mark"></span><span>Reveal.js <b>Teams</b></span></a
+      >
+      <strong id="title"></strong>
+      <nav hidden id="tools">
+        <a id="play" class="button primary" target="_blank" rel="noopener">▶ 播放</a>
+        <button id="copy">複製連結</button>
+        <a id="zip" class="button">下載 ZIP</a>
+      </nav>
+      <button id="theme" title="切換明暗主題" aria-label="切換明暗主題">◐</button>
+      <button id="user" title="修改顯示名稱"></button>
+    </header>
+    <dialog id="identity" aria-labelledby="nameHeading">
+      <form id="nameForm">
+        <h2 id="nameHeading">你的顯示名稱</h2>
+        <p>團隊成員會在對話與版本紀錄中看到這個名稱。</p>
+        <input
+          id="who"
+          required
+          maxlength="60"
+          aria-label="顯示名稱"
+          autocomplete="name"
+          autofocus
+        />
+        <button class="primary">確定</button>
+      </form>
+    </dialog>
+    <output id="notice" role="status"></output>
+
+    <main id="home" hidden>
+      <div class="row">
+        <h1>團隊簡報</h1>
+        <span id="count"></span> <button id="create" class="primary push">＋ 建立簡報</button>
+      </div>
+      <input type="search" id="filter" placeholder="搜尋標題或網址代稱" aria-label="搜尋簡報" />
+      <section id="projects"></section>
+      <dialog id="projectDialog" aria-labelledby="heading">
+        <form id="projectForm">
+          <h2 id="heading"></h2>
+          <label
+            >簡報標題<input
+              id="projectTitle"
+              required
+              maxlength="150"
+              placeholder="例如：產品路線圖"
+              autofocus
+          /></label>
+          <label
+            >網址代稱<input
+              id="slug"
+              required
+              maxlength="63"
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              title="小寫英數以單一連字號分段"
+              placeholder="product-roadmap"
+          /></label>
+          <small id="address"></small>
+          <div class="row">
+            <button type="button" id="close" class="push">取消</button
+            ><button class="primary" id="submitProject"></button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+
+    <main id="editor" hidden>
+      <aside id="pages">
+        <div class="row bar">
+          <strong>頁面</strong><small id="total"></small
+          ><button id="add" class="push" title="在此頁後新增">＋ 新增</button>
+        </div>
+        <nav id="slides" aria-label="切換頁面"></nav>
+        <div class="row foot">
+          <button id="up" title="上移一頁">↑ 上移</button>
+          <button id="down" title="下移一頁">↓ 下移</button>
+          <button id="remove" class="danger push">刪除</button>
+        </div>
+      </aside>
+      <section id="center">
+        <div class="row bar">
+          <button id="preview" aria-pressed="true">預覽</button
+          ><button id="edit" aria-pressed="false">Markdown</button>
+          <small class="push" id="draftState"></small>
+          <button id="discard" hidden>捨棄</button>
+          <button class="primary" id="save" title="Ctrl / ⌘ + S" hidden>儲存</button>
+        </div>
+        <div id="stage"><iframe id="deck" title="簡報預覽"></iframe></div>
+        <textarea
+          id="markdown"
+          hidden
+          spellcheck="false"
+          aria-label="頁面 Markdown"
+          maxlength="30000"
+        ></textarea>
+        <div class="row foot">
+          <span id="caption"></span><button class="push" id="prev" aria-label="上一頁">←</button
+          ><span id="position"></span><button id="next" aria-label="下一頁">→</button>
+        </div>
+      </section>
+      <aside id="activity">
+        <nav class="row bar" aria-label="協作工具">
+          <button data-tab="chat" aria-pressed="true">對話 <span id="pending"></span></button>
+          <button data-tab="files" aria-pressed="false">檔案與規則</button>
+          <button data-tab="versions" aria-pressed="false">版本</button>
+          <small id="connection" class="push" role="status"></small>
+        </nav>
+        <section id="chat" class="pane">
+          <div id="messages" role="log"></div>
+          <form id="compose">
+            <div class="row">
+              <select id="scope" aria-label="指令範圍">
+                <option value="current">目前頁面</option>
+                <option value="many">選取多頁</option>
+                <option value="project">不指定頁面</option>
+              </select>
+              <small id="backend" class="push"></small>
+            </div>
+            <div id="targets" hidden></div>
+            <textarea
+              id="prompt"
+              required
+              maxlength="10000"
+              rows="3"
+              placeholder="描述想調整的內容…"
+              aria-label="Agent 指令"
+            ></textarea>
+            <div class="row">
+              <small>Ctrl / ⌘ + Enter</small><button id="send" class="primary push">送出 ↑</button>
+            </div>
+          </form>
+        </section>
+        <section class="pane padded" id="files" hidden>
+          <h3>參考資料</h3>
+          <div class="row">
+            <select id="category" aria-label="參考資料分類">
+              <option value="images">圖片</option>
+              <option value="documents">文件</option>
+              <option value="research">研究</option>
+              <option value="downloads">下載</option>
+            </select>
+            <button id="upload">＋ 上傳檔案</button><input id="file" type="file" hidden />
+          </div>
+          <div id="refs"></div>
+          <h3>專案規則</h3>
+          <textarea id="rules" aria-label="專案規則" rows="7" maxlength="10000"></textarea>
+          <button id="saveRules" disabled>儲存規則</button>
+        </section>
+        <section class="pane padded" id="versions" hidden>
+          <h3>版本紀錄</h3>
+          <div id="log"></div>
+        </section>
+      </aside>
+    </main>
+  </body>
+</html>
