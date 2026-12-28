@@ -7,6 +7,8 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
+from fastapi import HTTPException
+
 
 def git(work: Path, *args, check=True, env=None):
     return subprocess.run(
@@ -71,9 +73,8 @@ def publish(work, draft, env, parent, cmd, summary, allowed):
         raise ValueError("執行期間 Git 版本有變更，請重新確認。")
     require_clean(work)
     staged("add", "-A", "-f", "--", *allowed)
-    paths = staged("diff", "--cached", "--name-only", "-z", parent).rstrip("\0").split("\0")
-    if paths == [""]:
-        return None, []
+    if not staged("diff", "--cached", "--name-only", parent):
+        return None
     tree = staged("write-tree")
     author = cmd["author"]
     env["GIT_AUTHOR_NAME"] = author["name"]
@@ -81,4 +82,33 @@ def publish(work, draft, env, parent, cmd, summary, allowed):
     message = f"{summary}\n\nCommand-Id: {cmd['id']}\nBase-Revision: {cmd['base_revision']}"
     sha = staged("commit-tree", tree, "-p", parent, "-m", message)
     git(work, "merge", "--ff-only", "--quiet", sha)
-    return sha, paths
+    return sha
+
+
+def diff(work, sha):
+    limit = 100000
+    args = [
+        "git",
+        "-c",
+        "core.quotePath=false",
+        "show",
+        "--root",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--no-color",
+        "--format=%h %s",
+        "--stat",
+        "-p",
+        sha,
+        "--",
+        ".",
+        ":(exclude)presentation/vendor",
+    ]
+    with subprocess.Popen(args, cwd=work, stdout=subprocess.PIPE) as proc:
+        raw = proc.stdout.read(limit + 1)
+        if len(raw) > limit:
+            proc.kill()
+            return raw[:limit].decode(errors="replace") + "\n…（差異過長，已截斷）"
+        if proc.wait():
+            raise HTTPException(422, "讀取版本差異失敗")
+    return raw.decode(errors="replace")

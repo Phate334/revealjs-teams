@@ -89,7 +89,7 @@ summary {
   max-width: 100%;
   accent-color: var(--accent);
 }
-input:not([type='checkbox']),
+input,
 textarea {
   width: 100%;
 }
@@ -330,7 +330,7 @@ summary {
 }
 #editor {
   display: grid;
-  grid-template-columns: clamp(204px, 18vw, 300px) minmax(0, 1fr) clamp(310px, 26vw, 440px);
+  grid-template-columns: clamp(204px, 18vw, 300px) minmax(0, 1fr) clamp(360px, 30vw, 500px);
   height: calc(100dvh - 62px);
   font-size: 13px;
 }
@@ -369,7 +369,6 @@ aside,
 }
 #slides,
 #stage,
-#markdown,
 .pane,
 #messages {
   flex: 1;
@@ -400,15 +399,6 @@ aside,
     12px ui-monospace,
     monospace;
 }
-.dirty:after {
-  content: '';
-  border-radius: 50%;
-  width: 6px;
-  height: 6px;
-  background: var(--accentText);
-  margin-left: auto;
-  flex: none;
-}
 #stage {
   display: grid;
   place-items: center;
@@ -425,15 +415,13 @@ iframe {
   border-radius: 5px;
   box-shadow: var(--shadow);
 }
-#markdown {
-  font:
-    16px/1.75 ui-monospace,
-    monospace;
-  border: 0;
-  outline: 0;
-  resize: none;
-  border-radius: 0;
-  padding: 24px;
+#welcome h2 {
+  color: var(--fg);
+  margin: 0;
+}
+#welcome p {
+  margin: 12px 0 22px;
+  font-size: 15px;
 }
 #caption {
   padding-left: 6px;
@@ -453,8 +441,7 @@ iframe {
   color: var(--fg);
 }
 #pending,
-#connection,
-#draftState {
+#connection {
   color: var(--accentText);
 }
 #compose {
@@ -475,15 +462,6 @@ iframe {
 }
 #compose:focus-within {
   border-color: var(--accentText);
-}
-#targets {
-  max-height: 150px;
-  overflow: auto;
-  margin-top: 10px;
-}
-#targets label {
-  display: block;
-  overflow-wrap: anywhere;
 }
 .empty {
   padding: 42px 26px;
@@ -554,8 +532,7 @@ pre {
     grid-column: 1/-1;
     border-bottom: 1px solid var(--border);
   }
-  #pages .bar,
-  #pages .foot {
+  #pages .bar {
     border: 0;
     padding: 5px;
   }
@@ -626,11 +603,7 @@ pre {
     order: 3;
     flex-basis: 100%;
   }
-  #pages .foot {
-    margin-left: auto;
-  }
-  #pages .bar,
-  #pages .foot {
+  #pages .bar {
     height: 42px;
   }
   #center {
@@ -657,9 +630,6 @@ pre {
   }
   #messages {
     padding-top: 0;
-  }
-  #markdown {
-    padding: 16px;
   }
 }
 @media (max-width: 455px) {
@@ -738,8 +708,7 @@ pre {
     margin-top: 8px;
   }
   .history-actions button,
-  #insertPage,
-  #insertVersion {
+  #insertPage {
     border-color: var(--border);
     font-size: 12px;
     padding: 5px 8px;

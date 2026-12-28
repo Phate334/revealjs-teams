@@ -83,14 +83,14 @@ async function home() {
       list
         .map(
           (p) => `<article class="project row">
-      <a class="projectLink" href="/p/${p.slug}/edit" title="開啟編輯器">
+      <a class="projectLink" href="/p/${p.slug}/edit" title="開啟團隊工作區">
       <span class="tile" aria-hidden="true"></span>
       <span><strong>${esc(p.title)}</strong><small>/p/${p.slug}/ · ${p.slide_count} 頁</small></span></a>
-      <a class="button" target="_blank" rel="noopener" href="/p/${p.slug}/">▶ 播放</a>
+      <a ${p.slide_count ? '' : 'hidden'} class="button" target="_blank" rel="noopener" href="/p/${p.slug}/">▶ 播放</a>
       <details><summary aria-label="${esc(p.title)} 的更多操作">•••</summary>
         <div class="menu">
-        <button data-action="copy" data-id="${p.slug}">複製播放連結</button>
-        <a class="button" href="/api/projects/${p.slug}/download">下載 ZIP</a>
+        <button ${p.slide_count ? '' : 'hidden'} data-action="copy" data-id="${p.slug}">複製播放連結</button>
+        <a ${p.slide_count ? '' : 'hidden'} class="button" href="/api/projects/${p.slug}/download">下載 ZIP</a>
         <button data-action="rename" data-id="${p.slug}">重新命名</button>
         <button data-action="delete" data-id="${p.slug}" class="danger">刪除簡報</button>
         </div></details>
@@ -106,7 +106,7 @@ async function home() {
     id.value = p?.slug || ''
     id.disabled = !!p
     el('heading').textContent = p ? '重新命名' : '建立簡報'
-    el('submitProject').textContent = p ? '儲存' : '建立並編輯'
+    el('submitProject').textContent = p ? '儲存' : '建立簡報'
     el('address').textContent = p ? '變更標題會保留原網址' : '小寫英數，可用連字號分段'
     dialog.showModal()
   }
@@ -136,7 +136,7 @@ async function home() {
         await request('/' + editing.slug, 'PATCH', {
           author: author(),
           title: title.value,
-          base_revision: editing.git_revision,
+          base_revision: editing.revision,
         })
         dialog.close()
         await refresh()
