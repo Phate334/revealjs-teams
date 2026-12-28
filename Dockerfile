@@ -4,6 +4,7 @@ COPY durable/package*.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 
 FROM python:3.12-slim-bookworm
+COPY --from=ghcr.io/astral-sh/uv:0.13.15 /uv /usr/local/bin/uv
 COPY --from=pi /usr/local/bin/node /usr/local/bin/node
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -20,8 +21,9 @@ RUN apt-get update \
 
 WORKDIR /app
 
-COPY requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+COPY pyproject.toml uv.lock .python-version ./
+RUN uv sync --locked --no-dev --no-cache --no-python-downloads
+ENV PATH="/app/.venv/bin:$PATH"
 
 COPY app.py history.py mentions.py install_reveal.py ./
 COPY --from=pi /pi/node_modules ./durable/node_modules

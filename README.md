@@ -8,17 +8,17 @@
 
 複製 `.env.example` 為 `.env` 並設定 `TEAMS_API_KEY`。預設模型為 `muse-glimmer`，端點必須支援 OpenAI Chat Completions 串流與工具呼叫。請勿提交金鑰。
 
-使用 Docker 可執行 `docker compose up --build`，資料保存在 `teams-data`。本機執行需 Python 3.12、Node.js 24、npm、Git 與 curl。
+使用 Docker 可執行 `docker compose up --build`，資料保存在 `teams-data`。本機執行需 uv、Node.js 24、npm、Git 與 curl。
 
 ```sh
-python3 -m venv .venv
-. .venv/bin/activate
-python -m pip install -r requirements.txt
+uv sync --locked --no-dev
 npm ci --prefix durable --ignore-scripts
 curl -fL https://registry.npmjs.org/reveal.js/-/reveal.js-5.2.1.tgz -o reveal.tgz
-python install_reveal.py reveal.tgz
-python -m uvicorn app:app --host 127.0.0.1 --port 8000
+uv run --locked --no-dev python install_reveal.py reveal.tgz
+uv run --locked --no-dev uvicorn app:app --host 127.0.0.1 --port 8000
 ```
+
+uv 依 `.python-version` 使用 Python 3.12。用 `uv add` 管理執行依賴，開發工具用 `uv add --dev`，一併提交 `pyproject.toml` 和 `uv.lock`。Pi Durable 的 Node.js 依賴由 npm 管理。
 
 每個資料目錄只執行一個服務實例及一個 Uvicorn worker。同一份簡報由一個寫入佇列處理，不同簡報可同時進行。
 
@@ -42,9 +42,9 @@ python -m uvicorn app:app --host 127.0.0.1 --port 8000
 在獨立測試服務上執行下列腳本。它會透過設定的模型端點產生請求，使用三個獨立瀏覽器身分確認空白開局、插頁期間的頁面引用、跨成員對話、版本差異與 ZIP 播放。成功後只刪除該次建立的測試簡報。
 
 ```sh
-python -m pip install -r requirements-dev.txt
-python -m playwright install chromium
-python tests/browser_smoke.py
+uv sync --locked
+uv run --locked playwright install chromium
+uv run --locked python tests/browser_smoke.py
 ```
 
 可用 `TEAMS_TEST_URL` 指定服務，或用 `CHROMIUM_BIN` 指定已安裝的瀏覽器。
