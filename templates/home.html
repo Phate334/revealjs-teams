@@ -74,6 +74,14 @@
       </dialog>
     </main>
 
+    <dialog id="diffDialog" aria-labelledby="diffTitle">
+      <div class="row">
+        <strong id="diffTitle"></strong>
+        <button id="citeDiff" class="push">引用至對話</button>
+        <button id="closeDiff">關閉</button>
+      </div>
+      <pre id="patch"></pre>
+    </dialog>
     <main id="editor" hidden>
       <aside id="pages">
         <div class="row bar">
@@ -118,7 +126,12 @@
         <section id="chat" class="pane">
           <div id="messages" role="log"></div>
           <form id="compose">
+            <div id="suggestions" role="listbox" aria-label="引用頁面或版本" hidden></div>
             <div class="row">
+              <select id="mode" aria-label="操作模式" hidden>
+                <option value="edit">編輯</option>
+                <option value="discuss">唯讀討論</option>
+              </select>
               <select id="scope" aria-label="指令範圍">
                 <option value="current">目前頁面</option>
                 <option value="many">選取多頁</option>
@@ -126,6 +139,7 @@
               </select>
               <small id="backend" class="push"></small>
             </div>
+            <div id="bindings" role="status" hidden></div>
             <div id="targets" hidden></div>
             <textarea
               id="prompt"
@@ -134,8 +148,22 @@
               rows="3"
               placeholder="描述想調整的內容…"
               aria-label="Agent 指令"
+              aria-controls="suggestions"
+              aria-autocomplete="list"
             ></textarea>
             <div class="row">
+              <button type="button" hidden id="insertPage" title="引用頁面" aria-label="引用頁面">
+                #
+              </button>
+              <button
+                type="button"
+                hidden
+                id="insertVersion"
+                title="引用版本"
+                aria-label="引用版本"
+              >
+                @
+              </button>
               <small>Ctrl / ⌘ + Enter</small><button id="send" class="primary push">送出 ↑</button>
             </div>
           </form>

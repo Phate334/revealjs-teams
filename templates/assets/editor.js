@@ -1,3 +1,4 @@
+import { createMentions } from './mentions.js'
 import { author, copy, el, esc, request, say, slug, uid } from './teams.js'
 
 const labels = {
@@ -56,6 +57,14 @@ export async function editor() {
   const current = () => slides.find((s) => s.id === selected)
   const position = () => slides.indexOf(current())
   const editing = () => !md.hidden
+
+  const mentions = createMentions({
+    api,
+    prompt,
+    heading,
+    snapshot: () => ({ slides, revision }),
+    tab,
+  })
 
   function renderStatus() {
     const draft = drafts.get(selected)
@@ -140,6 +149,7 @@ export async function editor() {
     const next =
       slides.find((s) => s.id === focus) || current() || slides[Math.min(index, slides.length - 1)]
     select(next.id, false)
+    mentions.refresh()
     loadDeck(next.id === previous ? fragment : -1)
     if (focus && next.id === focus) {
       mode(true)
@@ -261,10 +271,14 @@ export async function editor() {
           ? [...el('targets').querySelectorAll(':checked')].map((b) => b.value)
           : []
     if (scope === 'many' && !ids.length) return say('請選取頁面')
-    if (ids.some((id) => drafts.has(id))) return say('請先儲存所選頁面的草稿')
     const text = prompt.value
-    await enqueue({ kind: 'agent', text, slide_ids: ids }, el('send'))
-    if (text === prompt.value) prompt.value = ''
+    const fields = await mentions.prepare(ids)
+    if (!fields || prompt.value !== text) return
+    if (fields.mode !== 'discuss' && fields.slide_ids.some((id) => drafts.has(id)))
+      return say('請先儲存所選頁面的草稿')
+    if (el('send').disabled) return
+    await enqueue({ kind: 'agent', text, ...fields }, el('send'))
+    if (text === prompt.value) mentions.clear()
     el('messages').scrollTop = 0
   }
   document.addEventListener('keydown', (e) => {
@@ -291,6 +305,7 @@ export async function editor() {
         : ''
     return `<article class="message ${c.status}" data-cmd="${esc(c.id)}">
       <div class="row"><strong>${esc(c.author.name)}</strong><small>${timestamp(c.created_at)}</small><small class="push">${labels[c.status]}</small></div>
+      ${c.kind === 'agent' ? mentions.summary(c) : ''}
       <p>${esc(c.text || kinds[c.kind])}</p>
       ${c.reply ? `<div class="reply">${esc(c.reply)}</div>` : ''}${details}
       <div class="row">
@@ -340,10 +355,11 @@ export async function editor() {
   }
   async function loadHistory() {
     const items = await api('/history')
+    mentions.history(items)
     el('log').innerHTML = items
       .map(
         (v) =>
-          `<article><strong>${esc(v.summary)}</strong><div class="row"><small>${esc(v.author)} · ${timestamp(v.timestamp)}</small><code class="push" title="${v.sha}">${v.sha.slice(0, 8)}</code></div></article>`,
+          `<article><strong>${esc(v.summary)}</strong><div class="row"><small>${esc(v.author)} · ${timestamp(v.timestamp)}</small><code class="push" title="${v.sha}">${v.sha.slice(0, 8)}</code></div>${mentions.actions(v.sha)}</article>`,
       )
       .join('')
   }
@@ -458,7 +474,12 @@ export async function editor() {
     timer = setTimeout(refresh, 70)
   }
   const state = await api('/state')
-  el('backend').textContent = { local: '本機模擬', pi: 'Pi', http: 'HTTP 模型' }[state.backend]
+  el('backend').textContent = {
+    local: '本機模擬',
+    pi: 'Pi',
+    durable: 'Pi Durable',
+    http: 'HTTP 模型',
+  }[state.backend]
   await refresh()
   const source = new EventSource('/api/projects/' + slug + '/events?since=' + state.seq)
   source.onmessage = schedule

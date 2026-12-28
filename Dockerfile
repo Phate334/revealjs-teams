@@ -20,7 +20,8 @@ WORKDIR /app
 COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY app.py history.py install_reveal.py ./
+COPY app.py history.py mentions.py install_reveal.py ./
+COPY durable/ ./durable/
 COPY templates/ ./templates/
 
 # 建置時安裝 Reveal.js 5.2.1（install_reveal.py 會驗證 SHA-256 後萃取至 $TEAMS_DATA/reveal）

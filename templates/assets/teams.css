@@ -679,3 +679,79 @@ pre {
     font-size: 11px;
   }
 }
+
+@media (min-width: 761px) {
+  #compose {
+    position: relative;
+  }
+  #compose .row {
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  #compose select {
+    font-size: 12px;
+    padding: 5px;
+  }
+  #bindings,
+  .refs {
+    display: block;
+    color: var(--accentText);
+    margin-top: 8px;
+    font-size: 12px;
+    max-height: 66px;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+  #bindings.danger {
+    color: var(--danger);
+  }
+  #suggestions {
+    position: absolute;
+    z-index: 3;
+    bottom: calc(100% + 6px);
+    left: 0;
+    right: 0;
+    max-height: min(235px, 32dvh);
+    overflow: auto;
+    border: 1px solid var(--border);
+    box-shadow: var(--shadow);
+    background: var(--panel);
+    padding: 5px;
+    border-radius: 10px;
+  }
+  #suggestions button {
+    width: 100%;
+    justify-content: start;
+    gap: 10px;
+  }
+  #suggestions span {
+    text-overflow: ellipsis;
+    overflow: hidden;
+  }
+  #suggestions b {
+    color: var(--accentText);
+  }
+  #suggestions [aria-selected='true'] {
+    background: var(--select);
+  }
+  .history-actions {
+    margin-top: 8px;
+  }
+  .history-actions button,
+  #insertPage,
+  #insertVersion {
+    border-color: var(--border);
+    font-size: 12px;
+    padding: 5px 8px;
+  }
+  #diffDialog {
+    width: min(900px, 90vw);
+    max-width: 90vw;
+    padding: 20px;
+  }
+  #patch {
+    max-height: 66dvh;
+    overflow: auto;
+    overflow-wrap: anywhere;
+  }
+}

@@ -224,3 +224,4 @@ __marimo__/
 
 .local-data/
 reveal.tgz
+node_modules/
