@@ -22,17 +22,17 @@ RUN apt-get update \
 WORKDIR /app
 
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --locked --no-dev --no-cache --no-python-downloads
+RUN uv sync --locked --no-dev --no-cache --no-python-downloads --no-install-project
 ENV PATH="/app/.venv/bin:$PATH"
 
-COPY app.py history.py mentions.py install_reveal.py ./
+COPY src/ ./src/
+RUN uv sync --locked --no-dev --no-cache --no-python-downloads --no-editable
 COPY --from=pi /pi/node_modules ./durable/node_modules
 COPY durable/run.mjs ./durable/
-COPY templates/ ./templates/
 
 # 建置時安裝 Reveal.js 5.2.1（install_reveal.py 會驗證 SHA-256 後萃取至 $TEAMS_DATA/reveal）
 RUN curl -fsSL -o /tmp/reveal.js.tgz https://registry.npmjs.org/reveal.js/-/reveal.js-5.2.1.tgz \
- && python install_reveal.py /tmp/reveal.js.tgz \
+ && python -m revealjs_teams.install_reveal /tmp/reveal.js.tgz \
  && rm /tmp/reveal.js.tgz
 
 RUN mkdir -p /app/data && chown -R appuser:appuser /app
@@ -43,4 +43,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/', timeout=4)"
 
-CMD ["sh", "-c", "exec python -m uvicorn app:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "exec python -m uvicorn revealjs_teams.app:app --host 0.0.0.0 --port ${PORT:-8000}"]

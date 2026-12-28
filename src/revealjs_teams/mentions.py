@@ -5,7 +5,7 @@ import re
 
 from fastapi import HTTPException
 
-from history import git
+from .history import git
 
 # A backslash escapes literal colours, issue numbers and other non-slide tokens.
 PAGE = r"#(?:all|[0-9]+(?:-#?[0-9]+)?)(?![a-zA-Z0-9_-])"

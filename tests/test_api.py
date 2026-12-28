@@ -1,20 +1,21 @@
 import pytest
 from fastapi.testclient import TestClient
 
-import app as app_module
+from revealjs_teams import config
+from revealjs_teams.app import app
 
 
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
     data = tmp_path / "data"
-    monkeypatch.setattr(app_module, "DATA", data)
-    monkeypatch.setattr(app_module, "ROOT", data / "workspaces")
-    monkeypatch.setattr(app_module, "VENDOR", data / "reveal")
-    monkeypatch.setattr(app_module, "STATE_DIR", data / "state")
+    monkeypatch.setattr(config, "DATA", data)
+    monkeypatch.setattr(config, "ROOT", data / "workspaces")
+    monkeypatch.setattr(config, "VENDOR", data / "reveal")
+    monkeypatch.setattr(config, "STATE_DIR", data / "state")
     (data / "reveal/dist").mkdir(parents=True)
     (data / "reveal/dist/reveal.js").write_text("// fake reveal")
     (data / "reveal/dist/reveal.css").write_text("/* css */")
-    with TestClient(app_module.app) as c:
+    with TestClient(app) as c:
         yield c
 
 

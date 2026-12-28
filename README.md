@@ -14,13 +14,23 @@
 uv sync --locked --no-dev
 npm ci --prefix durable --ignore-scripts
 curl -fL https://registry.npmjs.org/reveal.js/-/reveal.js-5.2.1.tgz -o reveal.tgz
-uv run --locked --no-dev python install_reveal.py reveal.tgz
-uv run --locked --no-dev uvicorn app:app --host 127.0.0.1 --port 8000
+uv run --locked --no-dev python -m revealjs_teams.install_reveal reveal.tgz
+uv run --locked --no-dev uvicorn revealjs_teams.app:app --host 127.0.0.1 --port 8000
 ```
 
 uv 依 `.python-version` 使用 Python 3.12。用 `uv add` 管理執行依賴，開發工具用 `uv add --dev`，一併提交 `pyproject.toml` 和 `uv.lock`。Pi Durable 的 Node.js 依賴由 npm 管理。
 
 每個資料目錄只執行一個服務實例及一個 Uvicorn worker。同一份簡報由一個寫入佇列處理，不同簡報可同時進行。
+
+## 專案結構
+
+Python 套件位於 `src/revealjs_teams/`，請從儲存庫根目錄啟動服務。
+
+- `app.py` 組裝 FastAPI，`api/` 分別處理專案、指令、參考資料與網頁路由。`schemas.py` 定義請求格式。
+- `worker.py` 執行與復原佇列，`state.py` 保存狀態，`planning.py` 管理排程。
+- `agent.py` 串接 Pi Durable 並驗證修改，`mentions.py` 解析頁面引用。
+- `workspace.py` 管理簡報檔案與播放頁，`history.py` 處理 Git 版本。
+- `templates/` 包含桌面介面與 Agent 規則。Node.js 執行程式位於儲存庫根目錄的 `durable/`。
 
 ## 桌面協作
 
