@@ -1,12 +1,11 @@
-// Optional Pi worker. Python owns ordering, conflict checks and Git publication.
-// One immutable command snapshot per session prevents a resumed tool from
-// seeing a different user's target list.
+// One durable root conversation per deck. Python serializes submissions and publishes validated edits.
 import { readFileSync } from 'node:fs'
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context'
 import { createModels, createProvider, envApiKeyAuth } from '@earendil-works/pi-ai'
 import { openAICompletionsApi } from '@earendil-works/pi-ai/api/openai-completions.lazy'
 import {
   AssistantEntry,
+  LiveDoc,
   createRegistry,
   defineExtension,
   defineTool,
@@ -16,7 +15,7 @@ import {
   ToolTask,
 } from '@earendil-works/pi-durable'
 import { openNodeSqliteStorage } from '@earendil-works/pi-durable/storage/sqlite/node'
-import { obj, str } from '@earendil-works/pi-schema'
+import { arr, obj, opt, str } from '@earendil-works/pi-schema'
 
 const job = JSON.parse(readFileSync(0, 'utf8'))
 const models = createModels()
@@ -46,17 +45,35 @@ models.setProvider(
 )
 const registry = createRegistry()
 const pages = new Map(job.slides.map((page) => [page.id, page]))
-// Only expose selected content. The model never gets shell, Git or file writes.
+
 const readSlide = defineTool({
   name: 'read_slide',
   description: '讀取指定 Slide ID 的最新 Markdown 與頁碼',
   parameters: obj({ id: str() }),
   execute: async ({ id }) => ({ output: [{ type: 'text', text: JSON.stringify(pages.get(id)) }] }),
 })
+const editDeck = defineTool({
+  name: 'edit_deck',
+  description:
+    '一次送出整輪變更。edits 為變動頁面的完整 Markdown，舊頁保留 id，新頁以 new-1、new-2 等識別。remove 明列刪除的舊 id。order 可列出所有保留與新增 id 的最終順序，省略時新頁附尾。summary 簡述此次修改。',
+  parameters: obj({
+    summary: str(),
+    edits: arr(obj({ id: str(), markdown: str() })),
+    order: opt(arr(str())),
+    remove: opt(arr(str())),
+    priority: opt(arr(str())),
+  }),
+  execute: async (change) => ({
+    output: [{ type: 'text', text: '已提交提案供服務驗證：' + change.summary }],
+    details: { requestId: job.requestId, change },
+    control: { terminate: true },
+  }),
+})
+const discussion = job.entry.mode === 'discuss'
 registry.install(
   defineExtension({
     name: 'teams.slides',
-    tools: [readSlide],
+    tools: discussion ? [readSlide] : [readSlide, editDeck],
     hooks: [
       hook(GenerationTask, {
         beforeRequest({ messages }) {
@@ -68,6 +85,7 @@ registry.install(
       }),
       hook(ToolTask, {
         beforeTool(call) {
+          if (call.name === 'edit_deck' && !discussion) return
           if (call.name !== 'read_slide' || !pages.has(call.arguments.id))
             return { block: '未指定的 Slide ID' }
         },
@@ -77,9 +95,18 @@ registry.install(
 )
 const harness = await Harness.open(await openNodeSqliteStorage(job.db), { models, registry }, ctx)
 try {
-  const root = await harness.root(ctx, {
-    agent: { model: { provider, modelId: job.model }, instructions: job.system, maxTurns: 8 },
-  })
+  const agent = { model: { provider, modelId: job.model }, instructions: job.system, maxTurns: 8 }
+  const root = await harness.root(ctx, { agent })
+  // Do not resume a timed-out run with the following member's snapshot and permissions.
+  const live = await harness.snapshot(LiveDoc, root.id, ctx)
+  for (const id of live?.run?.inputs ?? []) {
+    const pending = await harness.submission(id, ctx)
+    if ((await pending?.status(ctx))?.requestId !== job.requestId) {
+      await root.abort(ctx)
+      break
+    }
+  }
+  await root.configure(agent, ctx)
   const submission = await root.submit(
     {
       type: 'input',
@@ -96,7 +123,25 @@ try {
     .filter((c) => c.type === 'text')
     .map((c) => c.text)
     .join('\n')
-  process.stdout.write(content)
+  await root.waitForIdle(ctx)
+  // Recover the accepted tool output even if Python crashed before publishing.
+  const entries = await root.entries(
+    { minEntryId: settled.answer, order: 'ascending' },
+    100,
+    undefined,
+    ctx,
+  )
+  const changes = entries.items
+    .flatMap((e) => e.model ?? [])
+    .filter(
+      (m) =>
+        m.role === 'toolResult' &&
+        !m.isError &&
+        m.toolName === 'edit_deck' &&
+        m.details?.requestId === job.requestId,
+    )
+  if (changes.length > 1) throw Error('Multiple edit proposals')
+  process.stdout.write(JSON.stringify({ reply: content, change: changes[0]?.details.change }))
 } finally {
   await harness.close(ctx)
 }

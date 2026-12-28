@@ -1,33 +1,16 @@
 import { el, esc, say } from './teams.js'
 
-export function createMentions({ api, prompt, heading, snapshot, tab }) {
+export function createMentions({ api, prompt, heading, snapshot }) {
   const desktop = matchMedia('(min-width: 761px)')
   const menu = el('suggestions'),
     bindings = el('bindings'),
-    scope = el('scope'),
     mode = el('mode')
-  const diff = el('diffDialog')
   let pinned,
-    versions,
     timer,
     ticket = 0,
     selected = 0,
     choices = [],
-    token,
-    hasVersion = false
-  const initialPlaceholder = prompt.placeholder
-
-  function layout() {
-    for (const id of ['mode', 'insertPage', 'insertVersion']) el(id).hidden = !desktop.matches
-    scope.querySelector('[value=many]').hidden = desktop.matches
-    if (desktop.matches && scope.value === 'many') scope.value = 'current'
-    el('targets').hidden = scope.value !== 'many'
-    prompt.placeholder = desktop.matches ? '輸入指令，# 引用頁面，@ 引用版本' : initialPlaceholder
-    if (!desktop.matches) close()
-    refresh()
-  }
-  desktop.addEventListener('change', layout)
-  layout()
+    token
 
   function close() {
     token = null
@@ -44,26 +27,7 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
     const n = prompt.value.length
     insert((n && !/\s$/.test(prompt.value) ? ' ' : '') + value, n, n)
   }
-  function cite(sha) {
-    if (diff.open) diff.close()
-    tab('chat')
-    append('@' + sha.slice(0, 8) + ' ')
-    mode.value = 'discuss'
-  }
   el('insertPage').onclick = () => append('#')
-  el('insertVersion').onclick = () => append('@')
-  el('closeDiff').onclick = () => diff.close()
-  el('log').onclick = async (e) => {
-    const { version, action } = e.target.dataset
-    if (!version) return
-    if (action === 'cite') return cite(version)
-    const result = await api('/history/' + version)
-    el('diffTitle').textContent = '版本差異 · ' + result.sha.slice(0, 8)
-    el('patch').textContent = result.diff || '沒有可顯示的差異'
-    el('citeDiff').onclick = () => cite(result.sha)
-    diff.showModal()
-    el('patch').scrollTop = 0
-  }
   function choose(index) {
     if (!token || !choices[index]) return
     const { start, end } = token
@@ -83,26 +47,13 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
     if (!desktop.matches || !pinned || prompt.selectionStart !== prompt.selectionEnd) return
     const end = prompt.selectionStart
     const left = prompt.value.slice(0, end)
-    const match = left.match(/(?<![a-zA-Z0-9_/\\])([#@])([^\s#@，。！？、]*)$/u)
-    if (!match) return
+    const match = left.match(/(?<![a-zA-Z0-9_/\\])#([^\s#，。！？、]*)$/u)
+    if (!match || !pinned.slides.length) return
     const start = end - match[0].length
-    const query = match[2].toLowerCase()
-    if (match[1] === '#') {
-      if (/@[0-9a-f]{7,40}[ \t]+$/i.test(left.slice(0, start))) return
-      choices = pinned.slides.map((slide, i) => ({ tag: '#' + (i + 1), title: heading(slide) }))
-      choices.push({ tag: '#all', title: '全部頁面' })
-    } else {
-      if (!versions) {
-        const current = pinned
-        api('/history').then((items) => {
-          versions = items
-          if (pinned === current && document.activeElement === prompt) suggest()
-        })
-        return
-      }
-      choices = versions.map((v) => ({ tag: '@' + v.sha.slice(0, 8), title: v.summary }))
-    }
-    const tag = match[1] + query
+    const query = match[1].toLowerCase()
+    choices = pinned.slides.map((slide, i) => ({ tag: '#' + (i + 1), title: heading(slide) }))
+    choices.push({ tag: '#all', title: '全部頁面' })
+    const tag = '#' + query
     choices = choices
       .filter((c) => c.tag.startsWith(tag) || c.title.toLowerCase().includes(query))
       .sort((a, b) => Number(b.tag === tag) - Number(a.tag === tag))
@@ -150,21 +101,14 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
   function refresh() {
     clearTimeout(timer)
     ticket++
-    if (!desktop.matches || !/[#@]/.test(prompt.value)) {
+    if (!prompt.value.includes('#')) {
       pinned = null
       bindings.hidden = true
-      scope.hidden = false
-      if (hasVersion && !prompt.value) mode.value = 'edit'
-      hasVersion = false
       return
     }
     pinned ??= snapshot()
-    const version = /@[a-f0-9]{7,40}(?![a-z0-9_])/i.test(prompt.value)
-    if (!hasVersion && version) mode.value = 'discuss'
-    hasVersion = version
     timer = setTimeout(() => resolve(ticket), 180)
   }
-  mode.onchange = refresh
   prompt.oninput = (e) => {
     bindings.hidden = true
     bindings.textContent = ''
@@ -179,7 +123,7 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
     return '#' + ref.page + now + (idx < 0 ? '' : ' ' + heading(slides[idx]))
   }
   async function resolve(seq) {
-    if (!pinned) return { pages: [], commits: [], historical: [] }
+    if (!pinned) return { pages: [] }
     try {
       const result = await api('/resolve', 'POST', {
         text: prompt.value,
@@ -188,14 +132,9 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
       if (seq !== ticket) return
       const { slides } = snapshot()
       const tags = result.pages.map((r) => label(r, slides))
-      for (const r of result.historical)
-        tags.push('@' + r.sha.slice(0, 8) + ' #' + r.page + '（歷史）')
-      for (const sha of result.commits)
-        if (!result.historical.some((r) => r.sha === sha)) tags.push('@' + sha.slice(0, 8))
       bindings.textContent = tags.join('、')
       bindings.hidden = !tags.length
       bindings.classList.remove('danger')
-      scope.hidden = !!result.pages.length || (mode.value === 'discuss' && !!result.commits.length)
       return result
     } catch (err) {
       if (seq === ticket) {
@@ -206,14 +145,8 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
     }
   }
   return {
-    refresh() {
-      versions = null
-      refresh()
-    },
-    history(items) {
-      versions = items
-    },
-    async prepare(fallback) {
+    refresh,
+    async prepare() {
       close()
       clearTimeout(timer)
       const seq = ++ticket
@@ -221,20 +154,10 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
       if (!resolved || seq !== ticket) return
       const ids = resolved.pages.map((r) => r.id)
       const current = snapshot()
-      if (
-        pinned &&
-        !ids.length &&
-        !resolved.historical.length &&
-        !resolved.commits.length &&
-        /(?<![a-zA-Z0-9_/\\])[#@]/.test(prompt.value)
-      )
-        return say('請選取有效頁碼或版本，純文字請加反斜線')
       if (ids.some((id) => !current.slides.some((s) => s.id === id)))
         return say('頁面已刪除，請重新指定')
-      const discussion = desktop.matches && mode.value === 'discuss'
       return {
-        slide_ids: ids.length ? ids : discussion && resolved.commits.length ? [] : fallback,
-        mode: desktop.matches ? mode.value : 'auto',
+        mode: mode.value,
         base_revision: pinned?.revision ?? current.revision,
       }
     },
@@ -245,20 +168,10 @@ export function createMentions({ api, prompt, heading, snapshot, tab }) {
     },
     summary(cmd) {
       if (!desktop.matches) return ''
-      const tags = (cmd.page_refs ?? []).map((ref) => label(ref, snapshot().slides))
+      const tags = cmd.page_refs.map((ref) => label(ref, snapshot().slides))
       if (cmd.mode === 'discuss') tags.unshift('唯讀討論')
       if (cmd.planned_by) tags.unshift('由 Agent 排程')
       return tags.length ? '<small class="refs">' + esc(tags.join('、')) + '</small>' : ''
-    },
-    actions(sha) {
-      if (!desktop.matches) return ''
-      return (
-        '<div class="row history-actions"><button data-version="' +
-        sha +
-        '" data-action="diff">查看差異</button><button data-version="' +
-        sha +
-        '" data-action="cite">引用至對話</button></div>'
-      )
     },
   }
 }

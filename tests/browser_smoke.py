@@ -1,9 +1,10 @@
-"""Run in a disposable local instance with TEAMS_AGENT_BACKEND=local and Reveal.js installed."""
+"""Exercise a disposable desktop workspace through its configured Pi Durable model."""
 
 import io
 import os
 import tempfile
 import threading
+import time
 import uuid
 from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -12,20 +13,21 @@ from zipfile import ZipFile
 from playwright.sync_api import expect, sync_playwright
 
 
-def check_export(browser, archive, slug):
+def check_export(browser, archive, slug, sid):
     with tempfile.TemporaryDirectory() as directory:
         with ZipFile(io.BytesIO(archive)) as bundle:
             assert all(
                 path.startswith(slug + "/") and ".." not in path.split("/") for path in bundle.namelist()
             )
+            assert not any("references/" in path or "AGENTS.md" in path for path in bundle.namelist())
             bundle.extractall(directory)
         handler = partial(SimpleHTTPRequestHandler, directory=directory)
         with ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
             threading.Thread(target=server.serve_forever, daemon=True).start()
             try:
                 tab = browser.new_page()
-                tab.goto(f"http://127.0.0.1:{server.server_port}/{slug}/#/start")
-                expect(tab.locator("section.present h2")).to_have_text("其他人更新")
+                tab.goto(f"http://127.0.0.1:{server.server_port}/{slug}/#/{sid}")
+                expect(tab.locator("section.present")).to_contain_text("核心效益")
             finally:
                 server.shutdown()
 
@@ -49,67 +51,73 @@ def run(browser):
     first.fill("#slug", slug)
     first.click("#submitProject")
     first.wait_for_url("**/edit")
-    first.wait_for_selector('[data-id="start"]')
-    first.set_viewport_size({"width": 390, "height": 844})
-    assert first.evaluate("document.body.scrollWidth<=innerWidth")
-    first.set_viewport_size({"width": 1366, "height": 790})
+    base = root + "/api/projects/" + slug
     second = editor("小明", first.url)
-    second.wait_for_selector('[data-id="start"]')
-    standalone = browser.new_page()
-    standalone.goto(root + "/p/" + slug + "/#/start")
-    expect(standalone.locator("section.present h2")).to_have_text("開始編輯")
-    first.click('[data-id="start"]')
-    first.click("#edit")
-    first.fill("#markdown", '## 編輯測試\n\n<span class="fragment">Hello</span>')
-    first.click('[data-id="cover"]')
-    first.click('[data-id="start"]')
-    assert "編輯測試" in first.input_value("#markdown")
-    first.click("#save")
-    expect(first.locator("#draftState")).to_have_text("")
-    first.click("#preview")
-    expect(first.frame_locator("#deck").locator("section.present h2")).to_have_text("編輯測試")
-    first.evaluate("document.querySelector('iframe').contentWindow.Reveal.nextFragment()")
-    second.click("#add")
-    for page in [first, second]:
-        page.wait_for_selector("#slides button:nth-child(3)")
-    first.wait_for_function(
-        "document.querySelector('iframe').contentWindow.Reveal?.getIndices().h===2 && document.querySelector('iframe').contentWindow.Reveal.getIndices().f===0"
+    third = editor("小安", first.url)
+
+    def send(page, text=None):
+        if text is not None:
+            page.fill("#prompt", text)
+        with page.expect_response(
+            lambda r: r.url.endswith("/commands") and r.request.method == "POST"
+        ) as result:
+            page.click("#send")
+        assert result.value.status == 202, result.value.text()
+        expect(page.locator("#prompt")).to_have_value("")
+        return result.value.json()
+
+    def done(cmd):
+        deadline = time.monotonic() + 330
+        while time.monotonic() < deadline:
+            item = first.request.get(base + "/commands/" + cmd["id"]).json()
+            if item["status"] not in ("queued", "running"):
+                assert item["status"] == "done", item["reply"]
+                return item
+            time.sleep(0.4)
+        raise TimeoutError(cmd["id"])
+
+    expect(first.locator("#welcome")).to_be_visible()
+    expect(first.locator("#slides button")).to_have_count(0)
+    third.fill("#prompt", "@abcdef12")
+    expect(third.locator("#suggestions")).to_be_hidden()
+    expect(third.locator("#mode")).to_have_value("edit")
+    third.fill("#prompt", "")
+    code = "松林" + uuid.uuid4().hex[:6]
+    initial = send(
+        first, f"團隊內部代號{code}，記住但不要寫在投影片上。建立三頁初稿，標題依序為提案、效益、結語。"
     )
-    expect(first.locator("[aria-current=true]")).to_have_attribute("data-id", "start")
-    first.click("#edit")
-    first.fill("#markdown", "## 我的文字")
-    second.click('[data-id="start"]')
-    second.fill("#markdown", "## 其他人更新")
-    second.click("#save")
-    expect(second.locator("#draftState")).to_have_text("")
-    expect(first.locator("#draftState")).to_have_text("原頁已變更")
-    assert first.input_value("#markdown") == "## 我的文字"
-    first.click("#save")
-    first.wait_for_selector("[data-decision=retry]")
-    assert not second.locator("[data-decision=retry]").count()
-    first.click("[data-decision=cancel]")
-    first.click("[data-tab=versions]")
-    first.wait_for_selector("#log article:nth-child(4)")
+    assert done(initial)["commit_sha"]
+    for page in (first, second, third):
+        expect(page.locator("#slides button")).to_have_count(3)
+    target = third.locator("#slides button").nth(1).get_attribute("data-id")
+    assert code not in str(first.request.get(base + "/state").json()["slides"])
+    third.fill("#prompt", "#2 精簡效益，標題改成「核心效益」")
+    expect(third.locator("#bindings")).to_contain_text("#2")
+    insertion = send(second, "在第一頁之後插入一頁「團隊背景」，保留原有三頁。")
+    edit = send(third)
+    assert edit["page_refs"] == [{"page": 2, "id": target}]
+    assert done(insertion)["commit_sha"]
+    sha = done(edit)["commit_sha"]
+    assert sha
+    for page in (first, second, third):
+        row = page.locator("#slides button").nth(2)
+        expect(row).to_have_attribute("data-id", target)
+        expect(row).to_contain_text("核心效益")
+    first.locator(f'#messages [data-version="{sha}"]').click()
+    expect(first.locator("#patch")).to_contain_text("核心效益")
+    first.click("#closeDiff")
+    third.select_option("#mode", "discuss")
+    discussion = done(send(third, "第一位成員指定的團隊內部代號是什麼？只回答代號。"))
+    assert not discussion["commit_sha"] and code in discussion["reply"]
     first.click("[data-tab=files]")
-    first.wait_for_function(
-        "document.querySelector('iframe').contentDocument.querySelector('#start')?.innerText.includes('其他人更新')"
-    )
-    first.evaluate("window.beforeUpload=document.querySelector('iframe').contentDocument")
-    first.set_input_files("#file", {"name": "file.png", "mimeType": "image/png", "buffer": b"abc"})
-    expect(first.locator("#refs")).to_contain_text("file.png")
-    first.click("[data-tab=chat]")
-    first.select_option("#scope", "project")
-    first.fill("#prompt", "列出參考資料")
-    first.click("#send")
-    expect(first.locator("#messages")).to_contain_text("file.png")
-    assert first.evaluate("window.beforeUpload===document.querySelector('iframe').contentDocument")
-    expect(standalone.locator("section.present h2")).to_have_text("開始編輯")
-    check_export(browser, first.request.get(root + "/api/projects/" + slug + "/download").body(), slug)
+    first.set_input_files("#file", {"name": "notes.txt", "mimeType": "text/plain", "buffer": b"notes"})
+    expect(first.locator("#refs")).to_contain_text("notes.txt")
+    check_export(browser, first.request.get(base + "/download").body(), slug, target)
     assert not errors, errors
-    assert first.request.delete(root + "/api/projects/" + slug).ok
+    assert first.request.delete(base).ok
 
 
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         run(playwright.chromium.launch(executable_path=os.getenv("CHROMIUM_BIN")))
-    print("Editor collaboration and ZIP playback passed.")
+    print("Shared Pi Durable conversation and ZIP playback passed.")

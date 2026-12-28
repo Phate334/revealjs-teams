@@ -77,48 +77,32 @@
     <dialog id="diffDialog" aria-labelledby="diffTitle">
       <div class="row">
         <strong id="diffTitle"></strong>
-        <button id="citeDiff" class="push">引用至對話</button>
-        <button id="closeDiff">關閉</button>
+        <button id="closeDiff" class="push">關閉</button>
       </div>
       <pre id="patch"></pre>
     </dialog>
     <main id="editor" hidden>
       <aside id="pages">
-        <div class="row bar">
-          <strong>頁面</strong><small id="total"></small
-          ><button id="add" class="push" title="在此頁後新增">＋ 新增</button>
-        </div>
+        <div class="row bar"><strong>頁面</strong><small id="total"></small></div>
         <nav id="slides" aria-label="切換頁面"></nav>
-        <div class="row foot">
-          <button id="up" title="上移一頁">↑ 上移</button>
-          <button id="down" title="下移一頁">↓ 下移</button>
-          <button id="remove" class="danger push">刪除</button>
-        </div>
       </aside>
       <section id="center">
-        <div class="row bar">
-          <button id="preview" aria-pressed="true">預覽</button
-          ><button id="edit" aria-pressed="false">Markdown</button>
-          <small class="push" id="draftState"></small>
-          <button id="discard" hidden>捨棄</button>
-          <button class="primary" id="save" title="Ctrl / ⌘ + S" hidden>儲存</button>
+        <div id="stage">
+          <div id="welcome" class="empty" hidden>
+            <h2>這份簡報還沒有投影片</h2>
+            <p>告訴團隊 Agent 主題、聽眾和想傳達的重點。<br />第一版完成後，會在這裡顯示。</p>
+            <button id="start" class="primary">提出第一個需求</button>
+          </div>
+          <iframe hidden id="deck" title="簡報預覽"></iframe>
         </div>
-        <div id="stage"><iframe id="deck" title="簡報預覽"></iframe></div>
-        <textarea
-          id="markdown"
-          hidden
-          spellcheck="false"
-          aria-label="頁面 Markdown"
-          maxlength="30000"
-        ></textarea>
-        <div class="row foot">
+        <div class="row foot" id="navigation" hidden>
           <span id="caption"></span><button class="push" id="prev" aria-label="上一頁">←</button
           ><span id="position"></span><button id="next" aria-label="下一頁">→</button>
         </div>
       </section>
       <aside id="activity">
         <nav class="row bar" aria-label="協作工具">
-          <button data-tab="chat" aria-pressed="true">對話 <span id="pending"></span></button>
+          <button data-tab="chat" aria-pressed="true">團隊對話 <span id="pending"></span></button>
           <button data-tab="files" aria-pressed="false">檔案與規則</button>
           <button data-tab="versions" aria-pressed="false">版本</button>
           <small id="connection" class="push" role="status"></small>
@@ -126,43 +110,28 @@
         <section id="chat" class="pane">
           <div id="messages" role="log"></div>
           <form id="compose">
-            <div id="suggestions" role="listbox" aria-label="引用頁面或版本" hidden></div>
+            <div id="suggestions" role="listbox" aria-label="引用頁面" hidden></div>
             <div class="row">
-              <select id="mode" aria-label="操作模式" hidden>
-                <option value="edit">編輯</option>
+              <select id="mode" aria-label="操作模式">
+                <option value="edit">交給 Agent</option>
                 <option value="discuss">唯讀討論</option>
               </select>
-              <select id="scope" aria-label="指令範圍">
-                <option value="current">目前頁面</option>
-                <option value="many">選取多頁</option>
-                <option value="project">不指定頁面</option>
-              </select>
-              <small id="backend" class="push"></small>
+              <small class="push">Pi Durable</small>
             </div>
             <div id="bindings" role="status" hidden></div>
-            <div id="targets" hidden></div>
             <textarea
               id="prompt"
               required
               maxlength="10000"
               rows="3"
-              placeholder="描述想調整的內容…"
+              placeholder="描述簡報方向，或輸入 # 指定頁面…"
               aria-label="Agent 指令"
               aria-controls="suggestions"
               aria-autocomplete="list"
             ></textarea>
             <div class="row">
-              <button type="button" hidden id="insertPage" title="引用頁面" aria-label="引用頁面">
-                #
-              </button>
-              <button
-                type="button"
-                hidden
-                id="insertVersion"
-                title="引用版本"
-                aria-label="引用版本"
-              >
-                @
+              <button type="button" id="insertPage" title="引用頁面" aria-label="引用頁面">
+                # 頁面
               </button>
               <small>Ctrl / ⌘ + Enter</small><button id="send" class="primary push">送出 ↑</button>
             </div>
@@ -181,7 +150,7 @@
           </div>
           <div id="refs"></div>
           <h3>專案規則</h3>
-          <textarea id="rules" aria-label="專案規則" rows="7" maxlength="10000"></textarea>
+          <textarea disabled id="rules" aria-label="專案規則" rows="7" maxlength="10000"></textarea>
           <button id="saveRules" disabled>儲存規則</button>
         </section>
         <section class="pane padded" id="versions" hidden>

@@ -1,7 +1,10 @@
-# Reveal.js Teams — 單一 FastAPI 服務
-# Pi 後端為可選：image 內不含 Node/Pi，TEAMS_AGENT_BACKEND=auto 時會依 PATH 偵測，
-# 未安裝時自動退回 http / local 後援。
-FROM python:3.12-slim
+FROM node:24-bookworm-slim AS pi
+WORKDIR /pi
+COPY durable/package*.json ./
+RUN npm ci --ignore-scripts --no-audit --no-fund
+
+FROM python:3.12-slim-bookworm
+COPY --from=pi /usr/local/bin/node /usr/local/bin/node
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -10,7 +13,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 # git：簡報工作區的版本控制；curl：建置時下載 Reveal.js
 RUN apt-get update \
- && apt-get install -y --no-install-recommends git curl ca-certificates \
+ && apt-get install -y --no-install-recommends git curl ca-certificates libstdc++6 \
  && rm -rf /var/lib/apt/lists/* \
  && groupadd -r appuser \
  && useradd -r -g appuser -d /app appuser
@@ -21,7 +24,8 @@ COPY requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 
 COPY app.py history.py mentions.py install_reveal.py ./
-COPY durable/ ./durable/
+COPY --from=pi /pi/node_modules ./durable/node_modules
+COPY durable/run.mjs ./durable/
 COPY templates/ ./templates/
 
 # 建置時安裝 Reveal.js 5.2.1（install_reveal.py 會驗證 SHA-256 後萃取至 $TEAMS_DATA/reveal）
