@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Reveal.js Teams</title>
+    <link rel="stylesheet" href="/assets/teams.css" />
+    <script type="module" src="/assets/teams.js"></script>
+  </head>
+  <body>
+    <header>
+      <a href="/" class="brand" title="簡報首頁"
+        ><span class="mark"></span><span>Reveal.js <b>Teams</b></span></a
+      >
+      <strong id="title"></strong>
+      <nav hidden id="tools">
+        <a id="play" class="button primary" target="_blank" rel="noopener">▶ 播放</a>
+        <button id="copy">複製連結</button>
+        <a id="zip" class="button">下載 ZIP</a>
+      </nav>
+      <button id="theme" title="切換明暗主題" aria-label="切換明暗主題">◐</button>
+      <button id="user" title="修改顯示名稱"></button>
+    </header>
+    <dialog id="identity" aria-labelledby="nameHeading">
+      <form id="nameForm">
+        <h2 id="nameHeading">你的顯示名稱</h2>
+        <p>團隊成員會在對話與版本紀錄中看到這個名稱。</p>
+        <input
+          id="who"
+          required
+          maxlength="60"
+          aria-label="顯示名稱"
+          autocomplete="name"
+          autofocus
+        />
+        <button class="primary">確定</button>
+      </form>
+    </dialog>
+    <output id="notice" role="status"></output>
+
+    <main id="home" hidden>
+      <div class="row">
+        <h1>團隊簡報</h1>
+        <span id="count"></span> <button id="create" class="primary push">＋ 建立簡報</button>
+      </div>
+      <input type="search" id="filter" placeholder="搜尋標題或網址代稱" aria-label="搜尋簡報" />
+      <section id="projects"></section>
+      <dialog id="projectDialog" aria-labelledby="heading">
+        <form id="projectForm">
+          <h2 id="heading"></h2>
+          <label
+            >簡報標題<input
+              id="projectTitle"
+              required
+              maxlength="150"
+              placeholder="例如：產品路線圖"
+              autofocus
+          /></label>
+          <label
+            >網址代稱<input
+              id="slug"
+              required
+              maxlength="63"
+              pattern="[a-z0-9]+(-[a-z0-9]+)*"
+              title="小寫英數以單一連字號分段"
+              placeholder="product-roadmap"
+          /></label>
+          <small id="address"></small>
+          <div class="row">
+            <button type="button" id="close" class="push">取消</button
+            ><button class="primary" id="submitProject"></button>
+          </div>
+        </form>
+      </dialog>
+    </main>
+
+    <dialog id="diffDialog" aria-labelledby="diffTitle">
+      <div class="row">
+        <strong id="diffTitle"></strong>
+        <button id="closeDiff" class="push">關閉</button>
+      </div>
+      <pre id="patch"></pre>
+    </dialog>
+    <main id="editor" hidden>
+      <aside id="pages">
+        <div class="row bar"><strong>頁面</strong><small id="total"></small></div>
+        <nav id="slides" aria-label="切換頁面"></nav>
+      </aside>
+      <section id="center">
+        <div id="stage">
+          <div id="welcome" class="empty" hidden>
+            <h2>這份簡報還沒有投影片</h2>
+            <p>告訴團隊 Agent 主題、聽眾和想傳達的重點。<br />第一版完成後，會在這裡顯示。</p>
+            <button id="start" class="primary">提出第一個需求</button>
+          </div>
+          <iframe hidden id="deck" title="簡報預覽"></iframe>
+        </div>
+        <div class="row foot" id="navigation" hidden>
+          <span id="caption"></span><button class="push" id="prev" aria-label="上一頁">←</button
+          ><span id="position"></span><button id="next" aria-label="下一頁">→</button>
+        </div>
+      </section>
+      <aside id="activity">
+        <nav class="row bar" aria-label="協作工具">
+          <button data-tab="chat" aria-pressed="true">團隊對話 <span id="pending"></span></button>
+          <button data-tab="files" aria-pressed="false">檔案與規則</button>
+          <button data-tab="versions" aria-pressed="false">版本</button>
+          <small id="connection" class="push" role="status"></small>
+        </nav>
+        <section id="chat" class="pane">
+          <div id="messages" role="log"></div>
+          <form id="compose">
+            <div id="suggestions" role="listbox" aria-label="引用頁面" hidden></div>
+            <div class="row">
+              <select id="mode" aria-label="操作模式">
+                <option value="edit">交給 Agent</option>
+                <option value="discuss">唯讀討論</option>
+              </select>
+              <small class="push">Pi Durable</small>
+            </div>
+            <div id="bindings" role="status" hidden></div>
+            <textarea
+              id="prompt"
+              required
+              maxlength="10000"
+              rows="3"
+              placeholder="描述簡報方向，或輸入 # 指定頁面…"
+              aria-label="Agent 指令"
+              aria-controls="suggestions"
+              aria-autocomplete="list"
+            ></textarea>
+            <div class="row">
+              <button type="button" id="insertPage" title="引用頁面" aria-label="引用頁面">
+                # 頁面
+              </button>
+              <small>Ctrl / ⌘ + Enter</small><button id="send" class="primary push">送出 ↑</button>
+            </div>
+          </form>
+        </section>
+        <section class="pane padded" id="files" hidden>
+          <h3>參考資料</h3>
+          <div class="row">
+            <select id="category" aria-label="參考資料分類">
+              <option value="images">圖片</option>
+              <option value="documents">文件</option>
+              <option value="research">研究</option>
+              <option value="downloads">下載</option>
+            </select>
+            <button id="upload">＋ 上傳檔案</button><input id="file" type="file" hidden />
+          </div>
+          <div id="refs"></div>
+          <h3>專案規則</h3>
+          <textarea disabled id="rules" aria-label="專案規則" rows="7" maxlength="10000"></textarea>
+          <button id="saveRules" disabled>儲存規則</button>
+        </section>
+        <section class="pane padded" id="versions" hidden>
+          <h3>版本紀錄</h3>
+          <div id="log"></div>
+        </section>
+      </aside>
+    </main>
+  </body>
+</html>
