@@ -10,3 +10,4 @@ reveal*.tgz
 Dockerfile
 compose.yaml
 .dockerignore
+**/node_modules/

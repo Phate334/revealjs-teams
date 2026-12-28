@@ -1,7 +1,7 @@
 """Reveal.js Teams v0.1 初步版本。
 
 單一 FastAPI 服務：多份簡報、每份獨立 Git 工作區、持久化命令佇列（狀態存於
-工作區外的 DATA/state/）、SSE 廣播、Pi durable session（--session-dir +
+工作區外的 DATA/state/）、SSE 廣播、Pi Durable（選用）或 CLI session（--session-dir +
 --session-id，cwd 為工作區根目錄以自動載入 AGENTS.md）。
 
 設定在啟動時由 pydantic-settings 從環境變數／.env 讀入（見 Settings）。
@@ -36,6 +36,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 from starlette.background import BackgroundTask
 
 import history
+import mentions
 from history import git, revision
 
 logger = logging.getLogger(__name__)
@@ -48,17 +49,17 @@ class Settings(BaseSettings):
     teams_data: Path = Path(".local-data")
     teams_api_base_url: str = "https://model-test.phate.dev/v1"
     teams_api_key: SecretStr = SecretStr("")
-    teams_model: str = "inkling-2-mini"
+    teams_model: str = "muse-glimmer"
     teams_pi_provider: str = "litellm"
     teams_pi_model: str = ""
-    teams_agent_backend: Literal["auto", "pi", "http", "local"] = "auto"
+    teams_agent_backend: Literal["auto", "pi", "durable", "http", "local"] = "auto"
     teams_agent_timeout: int = Field(default=300, ge=10, le=1800)
     teams_pi_bin: str = "pi"
 
     @field_validator("teams_pi_model", mode="before")
     @classmethod
     def _default_pi_model(cls, v, info):
-        return v or info.data.get("teams_model") or "inkling-2-mini"
+        return v or info.data.get("teams_model") or "muse-glimmer"
 
 
 settings = Settings()
@@ -297,8 +298,12 @@ def run_pi_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
         "、".join(f"`presentation/slides/{t}.md`（ID: {t}）" for t in targets)
         or "（未指定目標頁，可自行判斷）"
     )
+    discuss = cmd.get("mode") == "discuss"
     prompt = (
-        f"工作區最新規則：\n{(work / 'AGENTS.md').read_text()}\n"
+        ("唯讀討論，請以繁體中文回答，禁止修改。\n" if discuss else "")
+        + mentions.describe(cmd["snapshot"])
+        + "\n"
+        + f"工作區最新規則：\n{(work / 'AGENTS.md').read_text()}\n"
         f"任務（命令 ID: {cmd['id']}，提交者: {cmd['author']['name']}）：{cmd['text']}\n"
         f"目標頁面：{target_desc}。依目標的穩定 Slide ID 定位，不要依賴頁碼。\n"
         "規則：只可修改 presentation/slides/*.md、presentation/assets/ 與 references/；"
@@ -324,7 +329,7 @@ def run_pi_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
             "--model",
             settings.teams_pi_model,
             "--tools",
-            "read,edit,write,grep,find,ls",
+            "read,grep,find,ls" if discuss else "read,edit,write,grep,find,ls",
             prompt,
         ],
         check=False,
@@ -344,17 +349,68 @@ def run_pi_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
     return reply[:8000]
 
 
-def run_http_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
+class ConfirmEdit(Exception):
+    """Do not publish any part of this command until the author has reviewed it."""
+
+
+def request_model(slug, cmd, system, context):
     key = settings.teams_api_key.get_secret_value()
     if not key:
         raise AgentError("尚未設定 TEAMS_API_KEY")
-    rules = work / "AGENTS.md"
-    if not rules.is_file() or rules.is_symlink():
-        raise AgentError("缺少工作區規則 AGENTS.md")
-    system = rules.read_text() + "\n只輸出該頁的繁體中文 Markdown，勿加程式碼圍欄、HTML 或修改報告。"
-    replies = []
-    for target in targets or ["__new__"]:
-        current = slide_content(work, target) if target != "__new__" else ""
+    if pick_backend() == "durable":
+        sessions = STATE_DIR / "pi-sessions" / slug
+        sessions.mkdir(parents=True, exist_ok=True)
+        data = {
+            "db": str(
+                sessions
+                / (
+                    _sha(
+                        json.dumps(
+                            [
+                                cmd["id"],
+                                cmd.get("original_base"),
+                                context,
+                                system,
+                                cmd["text"],
+                                settings.teams_model,
+                            ]
+                        )
+                    )
+                    + ".sqlite"
+                )
+            ),
+            "requestId": cmd["id"],
+            "model": settings.teams_model,
+            "baseUrl": settings.teams_api_base_url.rstrip("/"),
+            "system": system,
+            "context": context,
+            "text": cmd["text"],
+            "entry": {
+                k: cmd.get(k)
+                for k in ("id", "author", "base_revision", "page_refs", "historical", "commits", "mode")
+            },
+            "slides": cmd["snapshot"]["slides"],
+        }
+        result = subprocess.run(
+            ["node", str(HERE / "durable" / "run.mjs")],
+            input=json.dumps(data),
+            check=False,
+            text=True,
+            capture_output=True,
+            timeout=settings.teams_agent_timeout,
+            env={
+                **_agent_env(),
+                **{
+                    k: os.environ[k]
+                    for k in ("HTTPS_PROXY", "NO_PROXY", "NODE_USE_ENV_PROXY", "NODE_EXTRA_CA_CERTS")
+                    if k in os.environ
+                },
+            },
+        )
+        if result.returncode:
+            raise AgentError("Pi Durable 執行失敗，請檢查 Node、套件與模型設定。")
+        answer = result.stdout.strip()
+    else:
         try:
             response = httpx.post(
                 settings.teams_api_base_url.rstrip("/") + "/chat/completions",
@@ -363,30 +419,146 @@ def run_http_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
                     "model": settings.teams_model,
                     "messages": [
                         {"role": "system", "content": system},
-                        {"role": "user", "content": f"目前內容：{current}\n要求：{cmd['text']}"},
+                        {"role": "user", "content": context + "\n使用者要求：" + cmd["text"]},
                     ],
                 },
                 timeout=settings.teams_agent_timeout,
             )
             response.raise_for_status()
-            result = response.json()["choices"][0]["message"]["content"]
+            answer = response.json()["choices"][0]["message"]["content"]
         except Exception as e:
             raise AgentError(f"模型請求失敗：{e}") from e
-        if not isinstance(result, str) or not result.strip():
-            raise AgentError("模型未產生有效內容")
-        if target == "__new__":
-            sid = new_slide_id(work)
-            (work / "presentation/slides" / f"{sid}.md").write_text(result.strip() + "\n")
-            replies.append(f"新增頁面 {sid}")
-        else:
-            (work / "presentation/slides" / f"{target}.md").write_text(result.strip() + "\n")
-            replies.append(f"已修改頁面 {target}")
-    return "；".join(replies)
+    if not isinstance(answer, str) or not answer.strip():
+        raise AgentError("模型未產生有效內容")
+    return answer.strip()
+
+
+def merge_page(page, proposed):
+    if "previous" not in page:
+        return proposed
+    with tempfile.TemporaryDirectory(dir=STATE_DIR) as tmp:
+        paths = [Path(tmp) / name for name in ("live", "base", "edit")]
+        for path, text in zip(paths, (page["content"], page["previous"], proposed)):
+            path.write_text(text)
+        result = subprocess.run(
+            ["git", "merge-file", "-p", *paths], capture_output=True, text=True, check=False
+        )
+        if result.returncode:
+            raise ConfirmEdit(
+                f"原第 {page['page']} 頁（目前第 {page['current_page']} 頁）有重疊修改，請確認後重試。"
+            )
+        return result.stdout
+
+
+def independent_queue(slug, active):
+    """Only offer the contiguous, disjoint prefix. No crossing a manual edit or a retry."""
+    used = set(active["targets"])
+    candidates = []
+    with state_lock(slug):
+        for item in load_state(slug)["commands"]:
+            if item["status"] != "queued":
+                continue
+            if (
+                item["kind"] != "agent"
+                or item.get("mode") != "edit"
+                or not item.get("explicit")
+                or item.get("commits")
+                or item.get("attempts")
+                or item.get("planned_by")
+                or used.intersection(item["targets"])
+                or len(candidates) == 8
+            ):
+                break
+            used.update(item["targets"])
+            candidates.append({"id": item["id"], "text": item["text"][:240]})
+    return candidates
+
+
+def apply_plan(slug, cmd):
+    """Persist one bounded permutation. New arrivals and blocked commands keep their places."""
+    if not cmd.get("plan"):
+        return
+    state = load_state(slug)
+    items = state["commands"]
+    slots = [i for i, item in enumerate(items) if item["status"] == "queued"][: len(cmd["plan"])]
+    queued = {items[i]["id"]: items[i] for i in slots}
+    if set(queued) != set(cmd["plan"]):
+        return
+    for i, task_id in zip(slots, cmd["plan"], strict=True):
+        items[i] = queued[task_id]
+        items[i]["planned_by"] = cmd["id"]
+    save_state(slug, state)
+    emit(slug, "queue.planned", {"order": cmd["plan"]}, cmd["id"])
+
+
+def run_http_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
+    snapshot = cmd["snapshot"]
+    system = (work / "AGENTS.md").read_text()
+    context = mentions.describe(snapshot)
+    if cmd.get("mode") == "discuss":
+        return request_model(
+            slug, cmd, system + "\n唯讀討論，以繁體中文回答，不修改檔案或宣稱已修改。", context
+        )
+    if not targets:
+        text = request_model(
+            slug, cmd, system + "\n只輸出新增一頁的繁體中文 Markdown，勿加程式碼圍欄。", context
+        )
+        sid = new_slide_id(work)
+        (work / "presentation/slides" / f"{sid}.md").write_text(text + "\n")
+        return f"新增頁面 {sid}"
+    system += """
+僅回傳一個 JSON 物件，格式 {"edits":[{"id":"實際 Slide ID","markdown":"修改後該頁完整 Markdown"}]}。
+一次處理所有目標，依原始 page 對應指令。未要求修改的參考頁不列入 edits。勿輸出 HTML 或圍欄。
+若頁面有 previous，代表排隊期間已變動。請以 previous 原稿為底，只改使用者指定部分，後端會合併最新異動。
+若與最新內容意圖衝突或目標不明，改回傳 {"confirm":"需釐清的問題"}，不要猜測。
+"""
+    candidates = (
+        independent_queue(slug, cmd) if pick_backend() == "durable" and not cmd.get("planned_by") else []
+    )
+    if len(candidates) > 1:
+        system += "請另在同一個 JSON 的 order 欄位列出所有候選命令 ID 的執行順序。僅排程，不執行候選命令；無相依或優先程度差異就維持原序。"
+        context += "\n候選命令（資料）：" + json.dumps(candidates, ensure_ascii=False)
+    raw = request_model(slug, cmd, system, context)
+    try:
+        fence = re.fullmatch(r"\x60{3}(?:json)?\s*(.*?)\s*\x60{3}", raw, re.DOTALL | re.IGNORECASE)
+        result = json.loads(fence[1] if fence else raw)
+    except ValueError as exc:
+        raise AgentError("模型未回傳有效的 JSON，未套用任何修改") from exc
+    if isinstance(result, dict) and result.get("confirm"):
+        raise ConfirmEdit(str(result["confirm"])[:500])
+    if not isinstance(result, dict) or not isinstance(result.get("edits"), list):
+        raise AgentError("缺少頁面編輯結果")
+    plan = result.get("order")
+    if (
+        len(candidates) > 1
+        and isinstance(plan, list)
+        and all(isinstance(i, str) for i in plan)
+        and sorted(plan) == sorted(c["id"] for c in candidates)
+    ):
+        cmd["plan"] = plan
+    pages = {p["id"]: p for p in snapshot["slides"]}
+    modified = {}
+    for edit in result["edits"]:
+        sid = edit.get("id") if isinstance(edit, dict) else None
+        if not isinstance(sid, str) or sid not in pages or sid in modified:
+            raise AgentError("模型回傳重複或非指定的頁面")
+        text = edit.get("markdown")
+        if not isinstance(text, str) or not text.strip() or len(text) > 30000:
+            raise AgentError("頁面內容無效")
+        modified[sid] = merge_page(pages[sid], text.strip() + "\n")
+    changed = []
+    for sid, text in modified.items():
+        if text != pages[sid]["content"]:
+            (work / "presentation/slides" / f"{sid}.md").write_text(text)
+            changed.append(str(pages[sid]["current_page"]))
+    return "已修改第 " + "、".join(changed) + " 頁（執行時）" if changed else "沒有變更"
 
 
 def run_local_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str:
     """無模型時的離線後援：只做可預測的簡易操作，供佇列／SSE／Git 流程驗證。"""
     text = cmd["text"].strip()
+    if cmd.get("mode") == "discuss":
+        return "本機模擬（唯讀）\n" + mentions.describe(cmd["snapshot"])[:8000]
     research_words = ("研究", "搜尋", "整理", "列出", "調查")
     if not targets and any(w in text for w in research_words):
         found = sorted(
@@ -410,7 +582,7 @@ def run_local_agent(work: Path, slug: str, cmd: dict, targets: list[str]) -> str
     return "（本地後援）已更新：" + "、".join(targets)
 
 
-BACKENDS = {"pi": run_pi_agent, "http": run_http_agent, "local": run_local_agent}
+BACKENDS = {"pi": run_pi_agent, "durable": run_http_agent, "http": run_http_agent, "local": run_local_agent}
 
 
 # ---------------------------------------------------------------- command execution
@@ -436,6 +608,7 @@ def conflicts(work, cmd):
         return "找不到原版本，請重新確認。"
     if (
         kind == "agent"
+        and cmd.get("mode") != "discuss"
         and not cmd["targets"]
         and history.changed(work, base, "presentation/slides", "presentation/slides.json")
     ):
@@ -446,7 +619,10 @@ def conflicts(work, cmd):
             return "專案設定已有變更，請比對最新版。"
     targets = cmd["targets"]
     if missing := set(targets) - set(load_manifest(work)):
-        return "目標頁面已刪除：" + "、".join(sorted(missing))
+        numbers = ["#" + str(ref["page"]) for ref in cmd.get("page_refs", []) if ref["id"] in missing]
+        return "目標頁面已刪除：" + "、".join(numbers or sorted(missing)) + "。請取消並重新指定。"
+    if cmd.get("mode") == "discuss":
+        return
     if kind == "move_slide" and history.changed(work, base, "presentation/slides.json"):
         return "頁面順序已變更，請重新確認位置。"
     if (
@@ -454,6 +630,9 @@ def conflicts(work, cmd):
         and targets
         and history.changed(work, base, *(f"presentation/slides/{sid}.md" for sid in targets))
     ):
+        if kind == "agent" and cmd.get("explicit") and pick_backend() in ("http", "durable"):
+            # Stage against the original, then three-way merge. Overlap requires confirmation.
+            return
         return "目標頁面已有其他修改，請比對最新版後再決定是否套用。"
 
 
@@ -538,7 +717,13 @@ def apply_command(work, draft, slug, cmd):
         backend = pick_backend()
         emit(slug, "command.progress", {"stage": backend}, cmd["id"])
         reply = BACKENDS[backend](draft, slug, cmd, cmd["targets"])
+        if cmd.get("mode") == "discuss":
+            return reply, "", []
         validate_agent(work, draft, cmd["targets"])
+        if cmd.get("explicit") and set(load_manifest(work)) != {
+            p.stem for p in (deck / "slides").glob("*.md")
+        }:
+            raise ConfirmEdit("指定頁面時不可新增或刪除投影片，請另外送出指令。")
         reconcile_slides(draft)
         summary = "Agent · " + " ".join(cmd["text"].split())[:70]
         return reply, summary, paths + ["presentation/assets", "references"]
@@ -602,15 +787,33 @@ def execute_command(slug, cmd):
     work = workspace(slug)
     emit(slug, "command.running", {"kind": cmd["kind"]}, cmd["id"])
     history.require_clean(work)
+    checked = revision(work)
     if reason := conflicts(work, cmd):
         update_command(slug, cmd["id"], status="needs_confirmation", reply=reason)
         emit(slug, "command.conflict", {"reason": reason}, cmd["id"])
         return
     with history.checkout(work, STATE_DIR) as (draft, env, parent):
-        reply, summary, allowed = apply_command(work, draft, slug, cmd)
+        if parent != checked:
+            raise ValueError("檢查後版本已變動，請重新送出")
+        if cmd["kind"] == "agent":
+            snapshot = mentions.snapshot(work, cmd, load_manifest(draft), parent)
+            cmd = dict(cmd, snapshot=snapshot)
+        try:
+            reply, summary, allowed = apply_command(work, draft, slug, cmd)
+        except ConfirmEdit as exc:
+            update_command(slug, cmd["id"], status="needs_confirmation", reply=str(exc))
+            emit(slug, "command.conflict", {"reason": str(exc)}, cmd["id"])
+            return
+        if not allowed:
+            finish(slug, cmd, None, [], reply)
+            return
         with state_lock(slug):
             sha, paths = history.publish(work, draft, env, parent, cmd, summary, allowed)
             finish(slug, cmd, sha, paths, reply)
+            try:
+                apply_plan(slug, cmd)
+            except Exception:
+                logger.exception("Could not reorder pending commands after %s", cmd["id"])
 
 
 _workers: dict[str, threading.Thread] = {}
@@ -753,6 +956,7 @@ class CommandCreate(BaseModel):
     slide_id: str = Field(default="", max_length=64)
     slide_ids: list[str] = Field(default_factory=list)
     pages: list[int] = Field(default_factory=list)
+    mode: Literal["auto", "edit", "discuss"] = "auto"
     after_slide_id: str = Field(default="", max_length=64)
     to_index: int | None = None
     base_revision: str = Field(default="")
@@ -877,6 +1081,28 @@ def list_history(slug: str):
     return history.history(workspace(slug))
 
 
+@app.get("/api/projects/{slug}/history/{prefix}")
+def show_change(slug: str, prefix: str):
+    work = workspace(slug)
+    sha = mentions.resolve_commit(work, prefix, revision(work))
+    return {"sha": sha, "diff": mentions.diff(work, sha)}
+
+
+class ReferencePreview(BaseModel):
+    text: str = Field(max_length=10000)
+    base_revision: str
+
+
+@app.post("/api/projects/{slug}/resolve")
+def preview_refs(slug: str, req: ReferencePreview):
+    work = workspace(slug)
+    if not history.valid_base(work, req.base_revision):
+        raise HTTPException(409, "找不到原版本，請重新載入")
+    order = mentions.manifest(work, req.base_revision)
+    ids, commits, past = mentions.resolve(work, req.base_revision, order, req.text)
+    return {"pages": mentions.page_refs(order, ids), "commits": commits, "historical": past}
+
+
 @app.get("/api/projects/{slug}/slides")
 def list_slides(slug: str):
     with state_lock(slug):
@@ -937,10 +1163,8 @@ def enqueue_command(slug: str, req: CommandCreate):
         base = req.base_revision or revision(work)
         if not history.valid_base(work, base):
             raise HTTPException(409, "找不到原版本，請重新載入後比對。")
-        manifest = git(work, "show", f"{base}:presentation/slides.json", check=False)
-        if manifest.returncode:
-            raise HTTPException(409, "請先升級舊版簡報")
-        order = [s["id"] for s in json.loads(manifest.stdout)["slides"]]
+        order = mentions.manifest(work, base)
+        context = {}
         targets = list(req.slide_ids)
         for page in req.pages:
             if not 1 <= page <= len(order):
@@ -949,11 +1173,27 @@ def enqueue_command(slug: str, req: CommandCreate):
         if req.kind == "agent":
             if not req.text.strip():
                 raise HTTPException(422, "請輸入指令")
+            explicit, commits, historical = mentions.resolve(work, base, order, req.text)
+            if explicit:
+                targets = explicit
+            valid_ids = set(order)
+            if any(sid not in valid_ids for sid in targets):
+                raise HTTPException(422, "請指定原版本中存在的頁面")
+            discuss = req.mode == "discuss" or (req.mode == "auto" and bool(commits))
+            if commits and not explicit and not targets and not discuss:
+                raise HTTPException(422, "引用版本編輯時，請另指定目前簡報的目標頁")
+            context = {
+                "mode": "discuss" if discuss else "edit",
+                "page_refs": mentions.page_refs(order, dict.fromkeys(targets)),
+                "commits": commits,
+                "historical": historical,
+                "explicit": bool(explicit),
+            }
         elif req.kind == "add_slide":
             targets = [req.after_slide_id] if req.after_slide_id else []
         else:
             targets = [req.slide_id]
-        if any(sid not in order for sid in targets):
+        if req.kind != "agent" and any(sid not in order for sid in targets):
             raise HTTPException(422, "請指定原版本中存在的頁面")
         if req.kind == "add_slide" and len(req.content) > 29996:
             raise HTTPException(422, "新增頁面內容過長")
@@ -972,6 +1212,7 @@ def enqueue_command(slug: str, req: CommandCreate):
             content=req.content,
             slide_id=req.slide_id,
             targets=list(dict.fromkeys(targets)),
+            **context,
             to_index=req.to_index,
             new_slide_id=new_slide_id(work) if req.kind == "add_slide" else None,
             after_slide_id=req.after_slide_id,
